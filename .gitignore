@@ -22,3 +22,4 @@ venv/
 sbom.spdx.json
 backups/
 .current_tag
+k6-summary.json
