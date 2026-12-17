@@ -6,7 +6,11 @@ COPY app/requirements.txt .
 RUN /venv/bin/pip install --no-cache-dir -r requirements.txt
 
 FROM python:3.12-slim
-RUN groupadd -r app && useradd -r -g app -u 10001 app
+# hadolint ignore=DL3005
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r app && useradd -r -g app -u 10001 app
 COPY --from=builder /venv /venv
 WORKDIR /app
 COPY --chown=app:app app/ .
