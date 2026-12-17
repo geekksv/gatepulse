@@ -1,0 +1,22 @@
+# Secrets — never commit
+.env
+.env.*
+*.pem
+*.key
+.aws/
+secrets/
+kubeconfig
+*.kubeconfig
+letsencrypt/acme.json
+duck.cfg
+
+# Build & local artifacts
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.vscode/
+.DS_Store
+sbom.spdx.json
+backups/

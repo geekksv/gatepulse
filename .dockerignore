@@ -1,0 +1,14 @@
+.git
+.github
+tests
+.venv
+venv
+__pycache__
+*.pyc
+*.md
+.env
+secrets
+docs
+k8s
+observability
+backups
