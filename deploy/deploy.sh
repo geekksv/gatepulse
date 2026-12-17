@@ -23,63 +23,74 @@ fi
 OLD_IDS="$(docker compose ps -q api)"
 echo ">>> Old API containers: ${OLD_IDS:-none}"
 
-echo ">>> Scaling API to 4 (2 old + 2 new) without recreating old replicas..."
-docker compose up -d --no-deps --no-recreate --scale api=4 api
-
-if [[ -n "$OLD_IDS" ]]; then
-  NEW_IDS="$(docker compose ps -q api | grep -vxFf <(printf '%s\n' "$OLD_IDS") || true)"
-else
-  NEW_IDS="$(docker compose ps -q api)"
-fi
-echo ">>> New API containers: ${NEW_IDS}"
-
-if [[ -z "$NEW_IDS" ]]; then
-  echo "ERROR: No new containers were started."
-  exit 1
+if [[ -z "$OLD_IDS" ]]; then
+  # First deploy: nothing to replace, just start the whole stack with the normal 2 replicas.
+  echo ">>> No running API yet -> first deploy"
+  docker compose up -d --wait
+  OLD_IDS=""
+  SKIP_ROLLING=1
 fi
 
-echo ">>> Waiting for new replicas to report healthy..."
-HEALTHY=0
-for i in $(seq 1 30); do
-  ALL_OK=1
-  ABORT=0
-  for c in $NEW_IDS; do
-    STATE="$(docker inspect -f '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>/dev/null || echo missing:none)"
-    case "$STATE" in
-      running:healthy) ;;
-      *:unhealthy|exited:*|dead:*|missing:*)
-        echo ">>> Container ${c:0:12} failed health check (${STATE})"
-        ABORT=1
-        ALL_OK=0
-        ;;
-      *)
-        ALL_OK=0
-        ;;
-    esac
+if [[ "${SKIP_ROLLING:-0}" != "1" ]]; then
+  echo ">>> Scaling API to 4 (2 old + 2 new) without recreating old replicas..."
+  docker compose up -d --no-deps --no-recreate --scale api=4 api
+
+  if [[ -n "$OLD_IDS" ]]; then
+    NEW_IDS="$(docker compose ps -q api | grep -vxFf <(printf '%s\n' "$OLD_IDS") || true)"
+  else
+    NEW_IDS="$(docker compose ps -q api)"
+  fi
+  echo ">>> New API containers: ${NEW_IDS}"
+
+  if [[ -z "$NEW_IDS" ]]; then
+    echo "ERROR: No new containers were started."
+    exit 1
+  fi
+
+  echo ">>> Waiting for new replicas to report healthy..."
+  HEALTHY=0
+  for i in $(seq 1 30); do
+    ALL_OK=1
+    ABORT=0
+    for c in $NEW_IDS; do
+      STATE="$(docker inspect -f '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>/dev/null || echo missing:none)"
+      case "$STATE" in
+        running:healthy) ;;
+        *:unhealthy|exited:*|dead:*|missing:*)
+          echo ">>> Container ${c:0:12} failed health check (${STATE})"
+          ABORT=1
+          ALL_OK=0
+          ;;
+        *)
+          ALL_OK=0
+          ;;
+      esac
+    done
+    if [[ "$ALL_OK" == "1" ]]; then
+      HEALTHY=1
+      break
+    fi
+    if [[ "$ABORT" == "1" ]]; then
+      break
+    fi
+    sleep 2
   done
-  if [[ "$ALL_OK" == "1" ]]; then
-    HEALTHY=1
-    break
+
+  if [[ "$HEALTHY" != "1" ]]; then
+    echo ">>> New version (${NEW_TAG}) unhealthy -> rollback (keep ${OLD_TAG})"
+    docker rm -f $NEW_IDS >/dev/null 2>&1 || true
+    exit 1
   fi
-  if [[ "$ABORT" == "1" ]]; then
-    break
+
+  echo ">>> New replicas healthy. Waiting 8s for Traefik health check registration..."
+  sleep 8
+
+  if [[ -n "$OLD_IDS" ]]; then
+    echo ">>> Gracefully stopping and removing old replicas..."
+    for c in $OLD_IDS; do docker stop -t 20 "$c" >/dev/null && docker rm "$c" >/dev/null; sleep 3; done
   fi
-  sleep 2
-done
 
-if [[ "$HEALTHY" != "1" ]]; then
-  echo ">>> New version (${NEW_TAG}) unhealthy -> rollback (keep ${OLD_TAG})"
-  docker rm -f $NEW_IDS >/dev/null 2>&1 || true
-  exit 1
-fi
-
-echo ">>> New replicas healthy. Waiting 8s for Traefik health check registration..."
-sleep 8
-
-if [[ -n "$OLD_IDS" ]]; then
-  echo ">>> Gracefully stopping and removing old replicas..."
-  for c in $OLD_IDS; do docker stop -t 20 "$c" >/dev/null && docker rm "$c" >/dev/null; sleep 3; done
-fi
+fi  # end of rolling update
 
 echo ">>> Verifying live HTTPS endpoint..."
 curl -fsS --retry 5 --retry-delay 2 "https://${DOMAIN}/healthz"
