@@ -34,19 +34,23 @@ app = FastAPI()
 async def observe(request: Request, call_next):
     start = time.time()
     rid = request.headers.get("x-request-id", str(uuid.uuid4()))
-    resp = await call_next(request)
-    dur = time.time() - start
-    REQS.labels(request.url.path, resp.status_code).inc()
-    LAT.labels(request.url.path).observe(dur)
-    log.info(json.dumps({
-        "ts": time.time(),
-        "level": "info",
-        "request_id": rid,
-        "path": request.url.path,
-        "status_code": resp.status_code,
-        "latency_ms": round(dur * 1000, 1),
-    }))
-    return resp
+    status_code = 500
+    try:
+        resp = await call_next(request)
+        status_code = resp.status_code
+        return resp
+    finally:
+        dur = time.time() - start
+        REQS.labels(request.url.path, status_code).inc()
+        LAT.labels(request.url.path).observe(dur)
+        log.info(json.dumps({
+            "ts": time.time(),
+            "level": "error" if status_code >= 500 else "info",
+            "request_id": rid,
+            "path": request.url.path,
+            "status_code": status_code,
+            "latency_ms": round(dur * 1000, 1),
+        }))
 
 
 @app.post("/v1/events", status_code=201)
