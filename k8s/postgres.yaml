@@ -73,6 +73,10 @@ spec:
               value: gatepulse
             - name: POSTGRES_PASSWORD_FILE
               value: /run/secrets/db_password
+            # Postgres runs as uid 70, but a new volume belongs to root. Postgres can create and
+            # own a sub-folder, but cannot take over the volume root -> keep data in a sub-folder.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
           volumeMounts:
             - name: pgdata
               mountPath: /var/lib/postgresql/data

@@ -51,7 +51,8 @@ if [[ "$MODE" == "compose" ]]; then
   fi
   docker network inspect gatepulse_backend -f '{{.Internal}}' 2>/dev/null | grep -q true \
     && ok "backend network is internal (no internet for Postgres/Redis)" || bad "backend network is not internal"
-  [[ -z "$(docker compose port postgres 5432 2>/dev/null)" ]] && ok "Postgres has no published port" || bad "Postgres port is published"
+  PUB="$(docker compose port postgres 5432 2>/dev/null)"
+  [[ -z "$PUB" || "$PUB" == ":0" ]] && ok "Postgres has no published port" || bad "Postgres port is published ($PUB)"
 
   title "Data"
   ROWS=$(docker compose exec -T postgres psql -U gp -d gatepulse -tAc 'select count(*) from events' 2>/dev/null)
@@ -61,12 +62,16 @@ if [[ "$MODE" == "compose" ]]; then
 
   title "Observability"
   for svc in prometheus grafana loki alloy cadvisor; do
-    n=$(docker compose -f docker-compose.yml -f docker-compose.observability.yml ps -q --status running "$svc" 2>/dev/null | wc -l)
-    [[ "$n" -ge 1 ]] && ok "$svc running" || info "$svc not running (start the observability overlay)"
+    st=$(docker compose -f docker-compose.yml -f docker-compose.observability.yml ps -a --format '{{.Status}}' "$svc" 2>/dev/null)
+    case "$st" in
+      Restarting*|*"Less than a second"*) bad "$svc keeps restarting - check: docker compose -f docker-compose.yml -f docker-compose.observability.yml logs $svc" ;;
+      Up*) ok "$svc running" ;;
+      *)   info "$svc not running (start the observability overlay)" ;;
+    esac
   done
   if docker compose -f docker-compose.yml -f docker-compose.observability.yml ps -q prometheus 2>/dev/null | grep -q .; then
     UP=$(docker compose -f docker-compose.yml -f docker-compose.observability.yml exec -T prometheus \
-      wget -qO- 'http://localhost:9090/api/v1/query?query=sum(up)' 2>/dev/null | grep -o '"value":\[[^]]*\]' | grep -o '"[0-9]*"$' | tr -d '"')
+      wget -qO- 'http://localhost:9090/api/v1/query?query=sum(up)' 2>/dev/null | grep -o '"[0-9]*"\]' | tr -dc '0-9')
     info "Prometheus targets up: ${UP:-unknown}"
   fi
   BASE="https://${DOMAIN:-localhost}"
@@ -77,7 +82,7 @@ else
     kubectl -n gatepulse rollout status "$d" --timeout=5s >/dev/null 2>&1 && ok "$d ready" || bad "$d not ready"
   done
   info "image: $(kubectl -n gatepulse get deploy api -o jsonpath='{.spec.template.spec.containers[0].image}')"
-  info "HPA: $(kubectl -n gatepulse get hpa api --no-headers 2>/dev/null | awk '{print $3, "replicas=" $6}')"
+  info "HPA: $(kubectl -n gatepulse get hpa api -o jsonpath='{.status.currentReplicas} replicas (min {.spec.minReplicas}, max {.spec.maxReplicas}), cpu {.status.currentMetrics[0].resource.current.averageUtilization}% of 70%' 2>/dev/null)"
 
   title "Security"
   PSA=$(kubectl get ns gatepulse -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')

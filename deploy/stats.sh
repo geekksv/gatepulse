@@ -17,10 +17,15 @@ mkdir -p docs
 [[ -f docs/RESULTS.md ]] || printf '| Date | Test | Result |\n|---|---|---|\n' > docs/RESULTS.md
 row() { echo "| $(date +%F) | $1 | $2 |" | tee -a docs/RESULTS.md; }
 
-k6run() {  # duration -> sets TOTAL FAILED RPS P50 P95
-  k6 run -q -e URL="$URL" -e INSECURE="$INSECURE" -e DURATION="$1" -e SUMMARY=/tmp/k6.json \
-    deploy/load.js >/tmp/k6.txt 2>&1 || true   # thresholds may "fail"; we still want the numbers
-  read -r TOTAL FAILED RPS P50 P95 < <(python3 -c "import json;d=json.load(open('/tmp/k6.json'));\
+k6start() {  # duration -> starts k6 in the background, PID in K6PID
+  rm -f k6-summary.json
+  k6 run -q -e URL="$URL" -e INSECURE="$INSECURE" -e DURATION="$1" -e SUMMARY="$PWD/k6-summary.json" \
+    deploy/load.js >/tmp/k6.txt 2>&1 &   # thresholds may "fail"; we still want the numbers
+  K6PID=$!
+}
+k6result() {  # waits for k6 -> sets TOTAL FAILED RPS P50 P95
+  wait "$K6PID" || true
+  read -r TOTAL FAILED RPS P50 P95 < <(python3 -c "import json;d=json.load(open('k6-summary.json'));\
 print(d['total'],d['failed'],round(d['rps'],1),round(d['p50'],1),round(d['p95'],1))")
 }
 pct() { python3 -c "print(f'{100*($1-$2)/$1:.2f}')"; }
@@ -36,23 +41,23 @@ case "${1:-}" in
     ;;
   baseline)
     echo ">>> 60 s load test on $URL ..."
-    k6run 60s
+    k6start 60s; k6result
     row "Load test (20 VUs, 60 s)" "$TOTAL requests, $RPS req/s, p50 $P50 ms, p95 $P95 ms, $FAILED failed"
     ;;
   deploy)
     TAG="${2:?Usage: ./deploy/stats.sh deploy <sha-tag>}"
     echo ">>> Load test running while deploying $TAG ..."
-    k6run 75s & K=$!
+    k6start 75s
     sleep 10
     START=$(date +%s); ./deploy/deploy.sh "$TAG"; DUR=$(( $(date +%s) - START ))
-    wait "$K"
+    k6result
     row "Rolling deploy under load" "$TAG deployed in ${DUR}s; $FAILED of $TOTAL requests failed ($(pct "$TOTAL" "$FAILED")% success)"
     ;;
   kill)
     echo ">>> Load test running; killing one API replica after 15 s ..."
-    k6run 60s & K=$!
+    k6start 60s
     sleep 15; docker kill "$(docker compose ps -q api | head -1)" >/dev/null; echo ">>> replica killed"
-    wait "$K"
+    k6result
     docker compose up -d --no-recreate api >/dev/null   # bring the replica count back to 2
     row "Replica killed under load" "$FAILED of $TOTAL requests failed ($(pct "$TOTAL" "$FAILED")% success)"
     ;;
