@@ -1,8 +1,13 @@
 services:
   prometheus:
     image: prom/prometheus:v2.53.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
     volumes:
       - ./observability/prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
     networks:
       - frontend
     restart: unless-stopped
@@ -24,6 +29,8 @@ services:
 
   loki:
     image: grafana/loki:3.1.0
+    volumes:
+      - lokidata:/loki
     networks:
       - frontend
     restart: unless-stopped
@@ -44,7 +51,7 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-gatepulse123}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env}"
       DISCORD_WEBHOOK_URL: "${DISCORD_WEBHOOK_URL:-}"
       TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
       TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
@@ -53,3 +60,7 @@ services:
     networks:
       - frontend
     restart: unless-stopped
+
+volumes:
+  promdata: {}
+  lokidata: {}

@@ -51,7 +51,7 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.api.rule=Host(`${DOMAIN:-localhost}`) && (PathPrefix(`/v1`) || Path(`/healthz`))"
@@ -87,12 +87,30 @@ services:
       test: ["CMD-SHELL", "pg_isready -U gp -d gatepulse"]
       interval: 5s
       retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
     networks:
       - backend
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb",
+              "--maxmemory-policy", "volatile-ttl"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
     networks:
       - backend
     restart: unless-stopped
@@ -104,6 +122,7 @@ networks:
 
 volumes:
   pgdata: {}
+  redisdata: {}
 
 secrets:
   webhook_secret:
