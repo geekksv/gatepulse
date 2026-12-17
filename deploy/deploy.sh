@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Usage: ./deploy/deploy.sh <image-tag>   (e.g. sha-1d8fd53)
+set -euo pipefail
+
+cd ~/gatepulse
+
+NEW_TAG="${1:?Usage: ./deploy/deploy.sh <image-tag>}"
+OLD_TAG="$(cat .current_tag 2>/dev/null || echo dev)"
+DOMAIN="$(grep '^DOMAIN=' .env | cut -d= -f2)"
+
+export IMAGE="ghcr.io/geekksv/gatepulse:${NEW_TAG}"
+export IMAGE_TAG="${NEW_TAG}"
+
+if [[ "${SKIP_PULL:-0}" != "1" ]]; then
+  echo ">>> Pulling ${IMAGE}..."
+  docker pull "$IMAGE"
+fi
+
+OLD_IDS="$(docker compose ps -q api)"
+echo ">>> Old API containers: ${OLD_IDS:-none}"
+
+echo ">>> Scaling API to 4 (2 old + 2 new) without recreating old replicas..."
+docker compose up -d --no-deps --no-recreate --scale api=4 api
+
+if [[ -n "$OLD_IDS" ]]; then
+  NEW_IDS="$(docker compose ps -q api | grep -vxFf <(printf '%s\n' "$OLD_IDS") || true)"
+else
+  NEW_IDS="$(docker compose ps -q api)"
+fi
+echo ">>> New API containers: ${NEW_IDS}"
+
+if [[ -z "$NEW_IDS" ]]; then
+  echo "ERROR: No new containers were started."
+  exit 1
+fi
+
+echo ">>> Waiting for new replicas to report healthy..."
+HEALTHY=0
+for i in $(seq 1 30); do
+  ALL_OK=1
+  ABORT=0
+  for c in $NEW_IDS; do
+    STATE="$(docker inspect -f '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>/dev/null || echo missing:none)"
+    case "$STATE" in
+      running:healthy) ;;
+      *:unhealthy|exited:*|dead:*|missing:*)
+        echo ">>> Container ${c:0:12} failed health check (${STATE})"
+        ABORT=1
+        ALL_OK=0
+        ;;
+      *)
+        ALL_OK=0
+        ;;
+    esac
+  done
+  if [[ "$ALL_OK" == "1" ]]; then
+    HEALTHY=1
+    break
+  fi
+  if [[ "$ABORT" == "1" ]]; then
+    break
+  fi
+  sleep 2
+done
+
+if [[ "$HEALTHY" != "1" ]]; then
+  echo ">>> New version (${NEW_TAG}) unhealthy -> rollback (keep ${OLD_TAG})"
+  docker rm -f $NEW_IDS >/dev/null 2>&1 || true
+  exit 1
+fi
+
+echo ">>> New replicas healthy. Waiting 8s for Traefik health check registration..."
+sleep 8
+
+if [[ -n "$OLD_IDS" ]]; then
+  echo ">>> Gracefully stopping and removing old replicas..."
+  for c in $OLD_IDS; do docker stop -t 20 "$c" >/dev/null && docker rm "$c" >/dev/null; sleep 3; done
+fi
+
+echo "$NEW_TAG" > .current_tag
+echo ">>> Verifying live HTTPS endpoint..."
+curl -fsS "https://${DOMAIN}/healthz"
+echo ""
+echo ">>> Successfully deployed ${NEW_TAG} (previous: ${OLD_TAG})"
