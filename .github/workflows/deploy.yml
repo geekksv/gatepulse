@@ -7,21 +7,52 @@ on:
         description: "Immutable image tag to deploy (e.g. sha-1d8fd53)"
         required: true
         type: string
+      target:
+        description: "Where to deploy"
+        required: true
+        default: k3s
+        type: choice
+        options: [k3s, compose]
+
+permissions:
+  contents: read
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # Inputs go through env vars, never straight into the shell script (avoids injection).
+      TAG: ${{ inputs.tag }}
+      TARGET: ${{ inputs.target }}
+      HOST: ${{ secrets.DEPLOY_HOST }}
     steps:
+      - name: Validate inputs
+        run: |
+          [[ "$TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "::error::tag must look like sha-1a2b3c4"; exit 1; }
+          [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST secret is missing/invalid"; exit 1; }
+
       - name: Check Learner Lab EC2 server is online
         run: |
-          timeout 10 bash -c "</dev/tcp/${{ secrets.DEPLOY_HOST }}/22" \
-            || { echo "::error::EC2 server offline or port 22 blocked — start your Learner Lab session and check gp-sg port 22"; exit 1; }
+          timeout 10 bash -c "</dev/tcp/${HOST}/22" \
+            || { echo "::error::EC2 server offline or port 22 blocked. Start the Learner Lab, then update the DEPLOY_HOST secret if the public IP changed."; exit 1; }
 
-      - name: Run zero-downtime deploy over SSH
+      - name: Set up SSH key and known host
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          install -m 600 /dev/null deploy_key
-          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > deploy_key
-          ssh -i deploy_key -o StrictHostKeyChecking=accept-new \
-            "ubuntu@${{ secrets.DEPLOY_HOST }}" \
-            "~/gatepulse/deploy/deploy.sh '${{ inputs.tag }}'"
-          rm -f deploy_key
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          if [[ -n "$KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts      # pinned host key (recommended)
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS not set - trusting the host key on first use"
+            ssh-keyscan -T 10 "$HOST" > ~/.ssh/known_hosts
+          fi
+
+      - name: Pull latest scripts and deploy
+        run: |
+          SCRIPT=deploy.sh
+          [[ "$TARGET" == "k3s" ]] && SCRIPT=k8s-deploy.sh
+          ssh -i ~/.ssh/deploy_key "ubuntu@${HOST}" \
+            "cd ~/gatepulse && git pull --ff-only -q && ./deploy/${SCRIPT} '${TAG}'"

@@ -41,9 +41,29 @@ spec:
       labels:
         app: postgres
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70          # the "postgres" user in postgres:16-alpine
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
           image: postgres:16-alpine
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
           ports:
             - containerPort: 5432
           env:
@@ -56,6 +76,10 @@ spec:
           volumeMounts:
             - name: pgdata
               mountPath: /var/lib/postgresql/data
+            - name: run        # unix socket dir (root filesystem is read-only)
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
             - name: secrets
               mountPath: /run/secrets/db_password
               subPath: db_password
@@ -69,7 +93,17 @@ spec:
               command: ["pg_isready", "-U", "gp", "-d", "gatepulse"]
             initialDelaySeconds: 5
             periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "gp", "-d", "gatepulse"]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 4
       volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
         - name: secrets
           secret:
             secretName: gp-secrets

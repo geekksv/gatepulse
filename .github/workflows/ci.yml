@@ -9,26 +9,48 @@ permissions:
   contents: read
   packages: write
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    env:
-      IMAGE: ghcr.io/${{ github.repository }}
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
+jobs:
+  test:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Run unit tests (pytest)
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest && pytest -v
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Run unit + API tests (pytest)
+        run: |
+          pip install -r app/requirements.txt pytest httpx
+          pytest -v
 
       - name: Lint Dockerfile (Hadolint)
         uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: Dockerfile
+
+      - name: Validate Kubernetes manifests (kubeconform)
+        run: |
+          kubectl kustomize k8s/ > /tmp/k8s.yaml
+          docker run --rm -v /tmp:/work ghcr.io/yannh/kubeconform:latest \
+            -strict -summary /work/k8s.yaml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -40,7 +62,8 @@ jobs:
           load: true
           tags: gatepulse:scan
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # PR tokens cannot write the cache, so only main writes it.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
 
       - name: Trivy vulnerability gate (fail on HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@v0.36.0
@@ -51,6 +74,24 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+      - name: Integration test (full Compose stack + smoke test)
+        env:
+          IMAGE: gatepulse:scan
+          DOMAIN: localhost
+          ACME_CA_SERVER: https://acme-staging-v02.api.letsencrypt.org/directory
+        run: |
+          mkdir -p secrets
+          openssl rand -hex 16 > secrets/webhook_secret
+          openssl rand -hex 16 > secrets/db_password
+          docker compose up -d --wait --wait-timeout 180
+          # Traefik needs a moment to register the healthy API containers.
+          for i in $(seq 1 30); do curl -fsk -o /dev/null https://localhost/healthz && break; sleep 2; done
+          INSECURE=1 ./deploy/smoke-test.sh https://localhost
+
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
+
       - name: Generate SBOM (Syft SPDX)
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: anchore/sbom-action@v0
@@ -58,6 +99,15 @@ jobs:
           image: gatepulse:scan
           format: spdx-json
           output-file: sbom.spdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM as a build artifact
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-sha-${{ github.sha }}
+          path: sbom.spdx.json
+          retention-days: 90
 
       - name: Push immutable commit-SHA image to GHCR
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -66,4 +116,4 @@ jobs:
           TAG="sha-${GITHUB_SHA::7}"
           docker tag gatepulse:scan "${IMAGE}:${TAG}"
           docker push "${IMAGE}:${TAG}"
-          echo "Published ${IMAGE}:${TAG}"
+          echo "Published ${IMAGE}:${TAG}" | tee -a "$GITHUB_STEP_SUMMARY"

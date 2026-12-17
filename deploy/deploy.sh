@@ -2,9 +2,13 @@
 # Usage: ./deploy/deploy.sh <image-tag>   (e.g. sha-1d8fd53)
 set -euo pipefail
 
-cd ~/gatepulse
+cd "$(dirname "$0")/.."
 
 NEW_TAG="${1:?Usage: ./deploy/deploy.sh <image-tag>}"
+if [[ ! "$NEW_TAG" =~ ^sha-[0-9a-f]{7}$ ]]; then
+  echo "ERROR: tag must look like sha-1a2b3c4 (got: $NEW_TAG)"
+  exit 1
+fi
 OLD_TAG="$(cat .current_tag 2>/dev/null || echo dev)"
 DOMAIN="$(grep '^DOMAIN=' .env | cut -d= -f2)"
 
@@ -77,8 +81,16 @@ if [[ -n "$OLD_IDS" ]]; then
   for c in $OLD_IDS; do docker stop -t 20 "$c" >/dev/null && docker rm "$c" >/dev/null; sleep 3; done
 fi
 
-echo "$NEW_TAG" > .current_tag
 echo ">>> Verifying live HTTPS endpoint..."
-curl -fsS "https://${DOMAIN}/healthz"
+curl -fsS --retry 5 --retry-delay 2 "https://${DOMAIN}/healthz"
 echo ""
+
+# Remember the running version, so a later plain "docker compose up -d" (for example after
+# adding the observability overlay) keeps this image instead of falling back to gatepulse:dev.
+set_env() {
+  if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi
+}
+set_env IMAGE "$IMAGE"
+set_env IMAGE_TAG "$IMAGE_TAG"
+echo "$NEW_TAG" > .current_tag
 echo ">>> Successfully deployed ${NEW_TAG} (previous: ${OLD_TAG})"

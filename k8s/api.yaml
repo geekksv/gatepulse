@@ -7,7 +7,8 @@ spec:
   selector:
     app: api
   ports:
-    - port: 8000
+    - name: http
+      port: 8000
       targetPort: 8000
 ---
 apiVersion: apps/v1
@@ -31,19 +32,29 @@ spec:
         app: api
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: api
       containers:
         - name: api
-          image: ghcr.io/geekksv/gatepulse:sha-b4f82b4
+          image: ghcr.io/geekksv/gatepulse
           ports:
             - containerPort: 8000
           env:
             - name: APP_VERSION
-              value: sha-b4f82b4
+              value: sha-b4f82b4   # kept in sync with the image tag by deploy/k8s-deploy.sh
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -56,18 +67,28 @@ spec:
             limits:
               cpu: "500m"
               memory: "256Mi"
+          # Readiness = "can serve traffic" (checks DB + Redis). Failing only removes the pod
+          # from the Service; it is not restarted.
           readinessProbe:
             httpGet:
               path: /healthz
               port: 8000
             initialDelaySeconds: 3
             periodSeconds: 3
+            timeoutSeconds: 3
+          # Liveness = "is the process stuck?". /livez never touches the DB, so a database
+          # outage does not cause every API pod to be restarted in a loop.
           livenessProbe:
             httpGet:
-              path: /healthz
+              path: /livez
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 10
+          lifecycle:
+            preStop:
+              # Give Traefik time to stop sending traffic before the process exits.
+              sleep:
+                seconds: 5
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -81,13 +102,30 @@ spec:
           secret:
             secretName: gp-secrets
 ---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+  namespace: gatepulse
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: api
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: api
   namespace: gatepulse
+  annotations:
+    # k3s Traefik: serve on HTTP and HTTPS. Without a real domain Traefik uses its default
+    # self-signed certificate; add a host + cert-manager when you have a domain.
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
 spec:
   ingressClassName: traefik
+  tls:
+    - {}
   rules:
     - http:
         paths:

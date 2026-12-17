@@ -1,0 +1,14 @@
+# Deploy everything with:  kubectl apply -k k8s/
+# Change the version with:  cd k8s && kustomize edit set image ghcr.io/geekksv/gatepulse=ghcr.io/geekksv/gatepulse:sha-xxxxxxx
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gatepulse
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - redis.yaml
+  - api.yaml
+  - networkpolicy.yaml
+images:
+  - name: ghcr.io/geekksv/gatepulse
+    newTag: sha-b4f82b4
