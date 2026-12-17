@@ -20,3 +20,4 @@ venv/
 .DS_Store
 sbom.spdx.json
 backups/
+.current_tag

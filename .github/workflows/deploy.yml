@@ -1,0 +1,27 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Immutable image tag to deploy (e.g. sha-1d8fd53)"
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Learner Lab EC2 server is online
+        run: |
+          timeout 10 bash -c "</dev/tcp/${{ secrets.DEPLOY_HOST }}/22" \
+            || { echo "::error::EC2 server offline or port 22 blocked — start your Learner Lab session and check gp-sg port 22"; exit 1; }
+
+      - name: Run zero-downtime deploy over SSH
+        run: |
+          install -m 600 /dev/null deploy_key
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > deploy_key
+          ssh -i deploy_key -o StrictHostKeyChecking=accept-new \
+            "ubuntu@${{ secrets.DEPLOY_HOST }}" \
+            "~/gatepulse/deploy/deploy.sh '${{ inputs.tag }}'"
+          rm -f deploy_key
