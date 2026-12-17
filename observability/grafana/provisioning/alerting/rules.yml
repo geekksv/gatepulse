@@ -4,7 +4,7 @@ groups:
   - orgId: 1
     name: gatepulse-slo-alerts
     folder: GatePulse
-    interval: 15s
+    interval: 20s
     rules:
       - uid: gp-high-5xx
         title: "GatePulse High 5xx Error Ratio (> 1%)"
