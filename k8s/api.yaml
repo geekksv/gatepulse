@@ -54,7 +54,7 @@ spec:
             - containerPort: 8000
           env:
             - name: APP_VERSION
-              value: sha-578f2ee   # kept in sync with the image tag by deploy/k8s-deploy.sh
+              value: v1.0.0   # kept in sync with the image tag by deploy/k8s-deploy.sh
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

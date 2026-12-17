@@ -11,4 +11,4 @@ resources:
   - networkpolicy.yaml
 images:
   - name: ghcr.io/geekksv/gatepulse
-    newTag: sha-578f2ee
+    newTag: v1.0.0

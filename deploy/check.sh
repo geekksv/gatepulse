@@ -26,7 +26,11 @@ DISK=$(df --output=pcent / | tail -1 | tr -dc '0-9')
 [[ "$DISK" -lt 85 ]] && ok "disk usage ${DISK}%" || bad "disk usage ${DISK}% (clean up: docker system prune / old backups)"
 
 title "Code"
-info "git: $(git rev-parse --abbrev-ref HEAD) @ $(git rev-parse --short HEAD) $(git status --porcelain | grep -q . && echo '(local changes!)')"
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  info "git: $(git rev-parse --abbrev-ref HEAD) @ $(git rev-parse --short HEAD) $(git status --porcelain | grep -q . && echo '(local changes!)')"
+else
+  info "release bundle $(cat VERSION 2>/dev/null || echo '(unknown version)') - no git checkout"
+fi
 
 if [[ "$MODE" == "compose" ]]; then
   title "Containers (Docker Compose)"

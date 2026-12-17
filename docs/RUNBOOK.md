@@ -112,7 +112,7 @@ curl -s "https://api.telegram.org/bot<TOKEN>/getUpdates" | grep -o '"chat":{"id"
 CI publishes an image for every commit on `main`, tagged `sha-<first 7 characters of the commit>`.
 
 ```bash
-TAG=sha-$(git rev-parse --short=7 HEAD)
+TAG=sha-$(git rev-parse HEAD | cut -c1-7)
 gh run list --branch main -L 1          # the latest "ci" run must show "success" before you deploy it
 ./deploy/deploy.sh "$TAG"
 ```
@@ -172,7 +172,7 @@ After a PR is merged and CI on `main` is green:
 
 ```bash
 cd ~/gatepulse && git pull
-./deploy/deploy.sh sha-$(git rev-parse --short=7 HEAD)
+./deploy/deploy.sh sha-$(git rev-parse HEAD | cut -c1-7)
 ```
 
 It starts 2 new replicas next to the 2 old ones, waits until they are healthy, then removes the old ones.
@@ -216,19 +216,27 @@ Also collect, by hand:
 - **Trivy**: the number of HIGH/CRITICAL CVEs it blocked (the first failing run) - you already have "11 HIGH".
 - **Alert detection time**: time between `docker compose stop postgres` and the Telegram "Firing" message.
 
-Screenshots to save in `docs/images/` (recruiters look at these first):
+Screenshots: the README gallery already points at these files - **replace each placeholder with your own
+screenshot using exactly the same file name** (PNG, ideally 1280x720 or larger):
 
-1. Grafana dashboard during the k6 load test
-2. Telegram alert: Firing and Resolved
-3. GitHub Actions run (all green) and one run where Trivy blocked the build
-4. `./deploy/check.sh` output with 0 FAIL
-5. `kubectl get pods,hpa,ingress -n gatepulse` (Part B)
+| File | What to capture |
+|---|---|
+| `docs/images/01-grafana-dashboard.png` | Grafana "GatePulse Production Overview" while `k6` runs |
+| `docs/images/02-telegram-alert.png` | Telegram: the Firing and the Resolved message |
+| `docs/images/03-github-actions.png` | GitHub Actions: a green `ci` run (test + build jobs) |
+| `docs/images/04-trivy-blocked.png` | The old run where Trivy failed the build (Actions history, PR #2 era) |
+| `docs/images/05-check-sh.png` | Terminal: `./deploy/check.sh` ending with 0 FAIL |
+| `docs/images/06-k6-results.png` | Terminal: `cat docs/RESULTS.md` after the stats runs |
+| `docs/images/07-k3s-pods-hpa.png` | Terminal: `kubectl -n gatepulse get pods,hpa,ingress,networkpolicy` |
+| `docs/images/08-network-policy.png` | Terminal: the NetworkPolicy drill printing BLOCKED |
+
+On a Mac: `Cmd+Shift+4` then drag (saved to the Desktop). Copy to the server, or commit from your laptop clone.
+From the laptop to the server: `scp -i ~/.ssh/gp_ksv.pem ~/Desktop/shot.png ubuntu@<IP>:~/gatepulse/docs/images/01-grafana-dashboard.png`
 
 Then put the numbers into `README.md` (the "Measured results" table) and open a PR:
 
 ```bash
 git checkout -b docs/real-results
-mkdir -p docs/images      # copy screenshots here (scp from your laptop: scp -i key file ubuntu@IP:~/gatepulse/docs/images/)
 nano README.md
 git add README.md docs/RESULTS.md docs/images
 git commit -m "docs: measured results and screenshots"
@@ -256,7 +264,7 @@ kubectl apply -f k8s/cluster/traefik-config.yaml          # keep real client IPs
 kubectl create namespace gatepulse
 kubectl -n gatepulse create secret generic gp-secrets \
   --from-file=webhook_secret=secrets/webhook_secret --from-file=db_password=secrets/db_password
-./deploy/k8s-deploy.sh sha-$(git rev-parse --short=7 HEAD)
+./deploy/k8s-deploy.sh sha-$(git rev-parse HEAD | cut -c1-7)
 ```
 
 You should see:

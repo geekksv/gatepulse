@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Usage: ./deploy/deploy.sh <image-tag>   (e.g. sha-1d8fd53)
+# Usage: ./deploy/deploy.sh <image-tag>   (e.g. v1.0.0 or sha-1d8fd53)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 NEW_TAG="${1:?Usage: ./deploy/deploy.sh <image-tag>}"
-if [[ ! "$NEW_TAG" =~ ^sha-[0-9a-f]{7}$ ]]; then
-  echo "ERROR: tag must look like sha-1a2b3c4 (got: $NEW_TAG)"
+if [[ ! "$NEW_TAG" =~ ^(sha-[0-9a-f]{7}|v[0-9]+(\.[0-9]+){0,2})$ ]]; then
+  echo "ERROR: tag must look like sha-1a2b3c4 or v1.0.0 (got: $NEW_TAG)"
   exit 1
 fi
 OLD_TAG="$(cat .current_tag 2>/dev/null || echo dev)"
