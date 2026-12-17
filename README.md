@@ -102,6 +102,7 @@ PASS  invalid JSON (signed) -> 400
 **Kubernetes (k3s)**:
 
 ```bash
+kubectl apply -f k8s/cluster/traefik-config.yaml   # once: keep real client IPs (rate limiting)
 kubectl create namespace gatepulse
 kubectl -n gatepulse create secret generic gp-secrets \
   --from-file=webhook_secret=secrets/webhook_secret --from-file=db_password=secrets/db_password
@@ -141,6 +142,7 @@ server is reachable and fails with a clear message if it is not.
 | Telegram alerts were not delivered | Grafana provisioning read the numeric chat ID as a number | Force it to a string in `contactpoints.yml` |
 | PR builds failed: "cache write denied" | PR tokens cannot write the GitHub Actions cache | Only pushes to `main` write the build cache |
 | Rate limit was shared by all senders | Behind Traefik, every request came from Traefik's IP | Uvicorn `--proxy-headers` reads the real client IP from `X-Forwarded-For` |
+| On k3s every sender had the same IP | ServiceLB forwards via its own pod (externalTrafficPolicy=Cluster) | Traefik service set to externalTrafficPolicy=Local |
 | A DB outage could restart every API pod | Liveness probe used `/healthz`, which checks the DB | Separate `/livez` for liveness |
 
 ## Repository structure
