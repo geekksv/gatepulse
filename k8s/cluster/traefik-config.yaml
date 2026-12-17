@@ -1,0 +1,15 @@
+# Cluster-wide, applied once (not part of the gatepulse Kustomization):
+#   kubectl apply -f k8s/cluster/traefik-config.yaml
+# k3s ServiceLB forwards traffic to Traefik through its own pod, so with the default
+# externalTrafficPolicy=Cluster every request looks like it comes from that pod and the
+# API rate limit would treat all senders as one. "Local" keeps the real client IP.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    service:
+      spec:
+        externalTrafficPolicy: Local
