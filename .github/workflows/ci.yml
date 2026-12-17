@@ -85,7 +85,7 @@ jobs:
           openssl rand -hex 16 > secrets/db_password
           docker compose up -d --wait --wait-timeout 180
           # Traefik needs a moment to register the healthy API containers.
-          for i in $(seq 1 30); do curl -fsk https://localhost/healthz && break; sleep 2; done
+          for i in $(seq 1 30); do curl -fsk -o /dev/null https://localhost/healthz && break; sleep 2; done
           INSECURE=1 ./deploy/smoke-test.sh https://localhost
 
       - name: Show container logs on failure
