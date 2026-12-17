@@ -1,0 +1,45 @@
+name: cleanup-packages
+
+# Deletes old container image versions from GHCR, keeping only the version that carries KEEP_TAG.
+# Run it from Actions -> cleanup-packages -> Run workflow. Default is a dry run (lists only).
+on:
+  workflow_dispatch:
+    inputs:
+      keep_tag:
+        description: "Keep only the image version with this tag"
+        required: true
+        default: v1.0.0
+        type: string
+      dry_run:
+        description: "Dry run: only list what would be deleted"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      KEEP: ${{ inputs.keep_tag }}
+      DRY: ${{ inputs.dry_run }}
+      API: /users/${{ github.repository_owner }}/packages/container/${{ github.event.repository.name }}/versions
+    steps:
+      - name: List and delete old versions
+        run: |
+          gh api --paginate "$API?per_page=100" \
+            --jq '.[] | "\(.id) \(.metadata.container.tags | join(","))"' > versions.txt
+          echo "All versions (id tags):"; cat versions.txt
+          grep -qE "[ ,]${KEEP}(,|$)" versions.txt \
+            || { echo "::error::No version is tagged $KEEP - refusing to delete anything."; exit 1; }
+          while read -r id tags; do
+            if [[ ",$tags," == *",$KEEP,"* ]]; then echo "KEEP          $id [$tags]"; continue; fi
+            if [[ "$DRY" == "true" ]]; then
+              echo "WOULD DELETE  $id [$tags]"
+            else
+              gh api -X DELETE "$API/$id" && echo "DELETED       $id [$tags]"
+            fi
+          done < versions.txt

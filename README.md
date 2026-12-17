@@ -1,6 +1,7 @@
 # GatePulse
 
 [![ci](https://github.com/geekksv/gatepulse/actions/workflows/ci.yml/badge.svg)](https://github.com/geekksv/gatepulse/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/geekksv/gatepulse)](https://github.com/geekksv/gatepulse/releases)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 
 **A production-hardened webhook ingestion platform.** It receives signed webhooks (GitHub/Stripe style), stores
@@ -77,9 +78,27 @@ Measured on an AWS EC2 `t3.medium` (Ubuntu 24.04) with `./deploy/stats.sh`; raw 
 | CI pipeline duration (test -> scan -> integration -> push) | _TODO: from GitHub Actions_ |
 | Alert detection (DB stopped -> Telegram "Firing") | _TODO: seconds_ |
 
-Screenshots: _TODO - Grafana dashboard, Telegram alert, green pipeline, `check.sh`, `kubectl get pods,hpa`._
+## Screenshots
 
-## Step-by-step guide
+<sub>Scroll sideways to see all of them; click one to open it full size.</sub>
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="docs/images/01-grafana-dashboard.png"><img src="docs/images/01-grafana-dashboard.png" width="420" alt="Grafana dashboard under load"></a><br><sub><b>1.</b> Grafana dashboard under load</sub></td>
+<td align="center" valign="top"><a href="docs/images/02-telegram-alert.png"><img src="docs/images/02-telegram-alert.png" width="420" alt="Telegram SLO alert: Firing / Resolved"></a><br><sub><b>2.</b> Telegram SLO alert: Firing / Resolved</sub></td>
+<td align="center" valign="top"><a href="docs/images/03-github-actions.png"><img src="docs/images/03-github-actions.png" width="420" alt="CI/CD pipeline, all green"></a><br><sub><b>3.</b> CI/CD pipeline, all green</sub></td>
+<td align="center" valign="top"><a href="docs/images/04-trivy-blocked.png"><img src="docs/images/04-trivy-blocked.png" width="420" alt="Trivy blocking HIGH CVEs"></a><br><sub><b>4.</b> Trivy blocking HIGH CVEs</sub></td>
+<td align="center" valign="top"><a href="docs/images/05-check-sh.png"><img src="docs/images/05-check-sh.png" width="420" alt="check.sh health report on EC2"></a><br><sub><b>5.</b> check.sh health report on EC2</sub></td>
+<td align="center" valign="top"><a href="docs/images/06-k6-results.png"><img src="docs/images/06-k6-results.png" width="420" alt="k6: load, replica kill, rolling deploy"></a><br><sub><b>6.</b> k6: load, replica kill, rolling deploy</sub></td>
+<td align="center" valign="top"><a href="docs/images/07-k3s-pods-hpa.png"><img src="docs/images/07-k3s-pods-hpa.png" width="420" alt="k3s pods, HPA, Ingress"></a><br><sub><b>7.</b> k3s pods, HPA, Ingress</sub></td>
+<td align="center" valign="top"><a href="docs/images/08-network-policy.png"><img src="docs/images/08-network-policy.png" width="420" alt="NetworkPolicy drill: BLOCKED"></a><br><sub><b>8.</b> NetworkPolicy drill: BLOCKED</sub></td>
+</tr>
+</table>
+
+## Step-by-step guides
+
+- **[docs/DEPLOY.md](docs/DEPLOY.md)** - three ways to run it: local test, AWS via `git clone`, AWS via
+  `docker pull` only (release bundle, no source code on the server).
 
 The complete guide from an empty server to a finished deployment (Compose, monitoring, alerts, real
 measurements, k3s, every Learner Lab session, troubleshooting) is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
@@ -177,14 +196,15 @@ server is reachable and fails with a clear message if it is not.
 
 ```text
 app/                 FastAPI service (main.py) and HMAC verification (security.py)
-docs/                RUNBOOK.md (step-by-step guide), RESULTS.md (measured numbers)
+docs/                RUNBOOK.md (step-by-step), DEPLOY.md (3 deploy methods), RESULTS.md, images/
 tests/               pytest: signature, idempotency, 400/401/429, probes, metrics labels
 deploy/              deploy.sh, k8s-deploy.sh, check.sh, stats.sh, smoke-test.sh, backup.sh, restore.sh, k8s-backup.sh,
                      send.sh, load.js (k6), init.sql
 k8s/                 Kustomize: namespace, api (Deployment/Service/Ingress/HPA/PDB), postgres, redis,
                      network policies
 observability/       Prometheus, Alloy, Grafana datasources, dashboard and alert rules (provisioned from Git)
-.github/workflows/   ci.yml (test -> build -> scan -> integration -> SBOM -> push), deploy.yml
+.github/workflows/   ci.yml (test -> build -> scan -> integration -> SBOM -> push), deploy.yml,
+                     release.yml (promote image to vX.Y.Z + bundle + install test), cleanup-packages.yml
 ```
 
 ## Run cost and clean up

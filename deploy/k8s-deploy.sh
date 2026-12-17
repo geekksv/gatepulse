@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: ./deploy/k8s-deploy.sh <image-tag>     (e.g. sha-1d8fd53)
+# Usage: ./deploy/k8s-deploy.sh <image-tag>     (e.g. v1.0.0 or sha-1d8fd53)
 # Zero-downtime rolling update on k3s; automatic "rollout undo" if the new pods never get ready.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TAG="${1:?Usage: ./deploy/k8s-deploy.sh <image-tag>}"
-[[ "$TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "ERROR: tag must look like sha-1a2b3c4"; exit 1; }
+[[ "$TAG" =~ ^(sha-[0-9a-f]{7}|v[0-9]+(\.[0-9]+){0,2})$ ]] || { echo "ERROR: tag must look like sha-1a2b3c4 or v1.0.0"; exit 1; }
 IMAGE="ghcr.io/geekksv/gatepulse:${TAG}"
 NS=gatepulse
 

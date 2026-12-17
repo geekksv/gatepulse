@@ -1,0 +1,90 @@
+name: release
+
+# Runs when a GitHub Release is published (e.g. v1.0.0). It does NOT rebuild the image:
+# it promotes the exact image that CI already tested and scanned for that commit.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)publish, e.g. v1.0.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency: release
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  IMAGE: ghcr.io/${{ github.repository }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Validate tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::release tag must look like v1.0.0"; exit 1; }
+
+      - name: Promote the CI-tested image to v1.0.0, v1 and latest
+        run: |
+          SHA_TAG="sha-$(git rev-parse HEAD | cut -c1-7)"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$IMAGE:$SHA_TAG" \
+            || { echo "::error::$IMAGE:$SHA_TAG not found. Wait until 'ci' on main is green for this commit."; exit 1; }
+          MAJOR="${TAG%%.*}"
+          for t in "$TAG" "$MAJOR" latest; do
+            docker tag "$IMAGE:$SHA_TAG" "$IMAGE:$t"
+            docker push -q "$IMAGE:$t"
+          done
+          echo "Promoted $IMAGE:$SHA_TAG -> $TAG, $MAJOR, latest" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Generate SBOM for the release image
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.IMAGE }}:${{ env.TAG }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Build the deploy bundle (everything needed to run with docker pull, no git)
+        run: |
+          B=bundle/gatepulse
+          mkdir -p "$B/docs"
+          cp -r docker-compose.yml docker-compose.observability.yml .env.example deploy observability k8s "$B/"
+          cp docs/DEPLOY.md docs/RUNBOOK.md "$B/docs/"
+          echo "$TAG" > "$B/VERSION"
+          sed -i "s|^IMAGE=.*|IMAGE=$IMAGE:$TAG|; s|^IMAGE_TAG=.*|IMAGE_TAG=$TAG|" "$B/.env.example"
+          tar -C bundle -czf "gatepulse-$TAG.tar.gz" gatepulse
+          gh release upload "$TAG" "gatepulse-$TAG.tar.gz" sbom.spdx.json --clobber
+
+  verify:
+    # Proves the "docker pull" install path on a clean machine: download the bundle, pull, run, test.
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install from the release bundle (no git clone, no build)
+        run: |
+          gh release download "$TAG" -R "${{ github.repository }}" -p "gatepulse-$TAG.tar.gz"
+          tar xzf "gatepulse-$TAG.tar.gz" && cd gatepulse
+          mkdir -p secrets
+          openssl rand -hex 32 > secrets/webhook_secret
+          openssl rand -hex 16 > secrets/db_password
+          chmod 644 secrets/*
+          cp .env.example .env && sed -i "s|^DOMAIN=.*|DOMAIN=localhost|" .env
+          docker compose pull -q
+          docker compose up -d --wait --wait-timeout 180
+          for i in $(seq 1 30); do curl -fsk -o /dev/null https://localhost/healthz && break; sleep 2; done
+          INSECURE=1 ./deploy/smoke-test.sh https://localhost
+          curl -sk https://localhost/healthz | tee /dev/stderr | grep -q "\"version\":\"$TAG\""

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Immutable image tag to deploy (e.g. sha-1d8fd53)"
+        description: "Image tag to deploy (e.g. v1.0.0 or sha-1d8fd53)"
         required: true
         type: string
       target:
@@ -28,7 +28,7 @@ jobs:
     steps:
       - name: Validate inputs
         run: |
-          [[ "$TAG" =~ ^sha-[0-9a-f]{7}$ ]] || { echo "::error::tag must look like sha-1a2b3c4"; exit 1; }
+          [[ "$TAG" =~ ^(sha-[0-9a-f]{7}|v[0-9]+(\.[0-9]+){0,2})$ ]] || { echo "::error::tag must look like sha-1a2b3c4 or v1.0.0"; exit 1; }
           [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST secret is missing/invalid"; exit 1; }
 
       - name: Check Learner Lab EC2 server is online
